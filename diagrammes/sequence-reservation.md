@@ -107,7 +107,7 @@ sequenceDiagram
     else Nouvelle demande
         A->>P: Hôpitaux avec la spécialité et au moins un lit libre<br/>(hors transaction)
         P-->>A: Candidats et leurs positions
-        A->>O: GET /table/v1/driving/{urgence};{candidats}<br/>sources=0, annotations=duration,distance<br/>par lots de 99 destinations
+        A->>O: GET /table/v1/driving/ (urgence puis candidats)<br/>sources=0, annotations=duration,distance<br/>par lots de 99 destinations
         alt OSRM injoignable, délai dépassé ou réponse inexploitable
             O--xA: Erreur
             A-->>C: 503 urn:problem:road-routing-unavailable
