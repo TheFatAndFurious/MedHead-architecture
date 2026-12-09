@@ -4,9 +4,13 @@ Ce document décrit où s'exécute MedHead : l'environnement Docker Compose loca
 chaîne d'intégration continue sur GitHub Actions et la publication des artefacts.
 
 > Établi à partir du commit
-> [`b31cfc3`](https://github.com/TheFatAndFurious/MedHead/tree/b31cfc3) de `master`.
+> [`b31cfc3`](https://github.com/TheFatAndFurious/MedHead/tree/b31cfc3) de `master`, puis mis à jour
+> au commit [`412d1ab`](https://github.com/TheFatAndFurious/MedHead/tree/412d1ab) : serveur OSRM,
+> jobs `e2e`, `publish` et `release`, cache Maven de la CI.
 > Sources : [`docker-compose.yaml`](https://github.com/TheFatAndFurious/MedHead/blob/master/docker-compose.yaml),
 > [`docker-compose.dev.yaml`](https://github.com/TheFatAndFurious/MedHead/blob/master/docker-compose.dev.yaml),
+> [`docker-compose.osrm.yaml`](https://github.com/TheFatAndFurious/MedHead/blob/master/docker-compose.osrm.yaml),
+> [`docker-compose.ci.yaml`](https://github.com/TheFatAndFurious/MedHead/blob/master/docker-compose.ci.yaml),
 > [`docker-compose.test.yaml`](https://github.com/TheFatAndFurious/MedHead/blob/master/docker-compose.test.yaml),
 > [`docker-compose.performance.yaml`](https://github.com/TheFatAndFurious/MedHead/blob/master/docker-compose.performance.yaml),
 > [`Dockerfile`](https://github.com/TheFatAndFurious/MedHead/blob/master/Dockerfile),
@@ -34,6 +38,7 @@ flowchart TB
             identitydb[("<b>identity-database</b><br/>postgres:17-alpine<br/>non publié")]
             consumer["<b>event-consumer</b><br/>medhead-event-consumer:local<br/>Python 3.13, utilisateur nobody<br/>non publié"]
             seed["<b>seed</b> (tâche unique)<br/>charge seed-demo.sql<br/>après l'API en bonne santé"]
+            osrm["<b>osrm</b> (optionnel)<br/>osrm-backend épinglé par sha256<br/>graphe .local/osrm en lecture seule<br/>non publié"]
         end
         subgraph init["Tâches d'initialisation, sans réseau"]
             direction LR
@@ -52,6 +57,7 @@ flowchart TB
     api -- "rediss:// base 0" --> redis
     api -- "JWKS" --> keycloak
     consumer -- "rediss:// base 0<br/>XREADGROUP, XACK" --> redis
+    api -. "HTTP osrm:5000<br/>route by-road" .-> osrm
     keycloak --> identitydb
     seed -- "psql verify-full" --> database
     dbtls -. "certificats" .-> volumes
@@ -64,7 +70,7 @@ flowchart TB
     classDef tache fill:#ffffff,stroke:#6b6b6b,color:#333333,stroke-dasharray:5 5
     class frontend,api,keycloak,consumer appli
     class database,redis,identitydb,volumes stockage
-    class seed,dbtls,redistls tache
+    class seed,dbtls,redistls,osrm tache
 ```
 
 ### Ordre de démarrage
@@ -80,10 +86,19 @@ flowchart TB
 7. `event-consumer` attend que Redis soit prêt, crée le groupe `reservation-consumers`
    s'il n'existe pas, puis lit et acquitte les événements.
 
+Le service `osrm` (en pointillés) n'est démarré que si l'on ajoute
+`docker-compose.osrm.yaml` :
+`docker compose -f docker-compose.yaml -f docker-compose.osrm.yaml up --build -d`. Il
+lit un graphe routier préparé une fois sur le poste (`osrm-extract` puis
+`osrm-contract` sur l'extrait OpenStreetMap du Grand Londres), et l'API reçoit son
+adresse par `MEDHEAD_OSRM_URL` ([ADR 0007](../adr/0007-trajet-routier-osrm.md)).
+
 ### Variantes et profils
 
 | Fichier ou profil | Usage |
 | --- | --- |
+| `docker-compose.osrm.yaml` | Superposé au fichier principal : ajoute le serveur d'itinéraire OSRM pour la route `by-road`. |
+| `docker-compose.ci.yaml` | Superposé au fichier principal dans le job `e2e` : la construction de l'image de l'API part du dépôt Maven du runner, au lieu de tout retélécharger depuis Maven Central. |
 | `docker-compose.dev.yaml` | Superposé au fichier principal : le front passe sur le serveur Vite (cible `dev`) avec `docker compose ... --watch`. |
 | `docker-compose.test.yaml` | Projet `medhead-tests` : PostGIS et Redis en TLS seuls, sur les ports 55432 et 56379 par défaut, pour les tests d'intégration de l'API. Utilisé par la CI. |
 | `docker-compose.performance.yaml` | Projet `medhead-performance` : pile isolée pour les tests de charge, API sur 58080 et Keycloak sur 58180. |
@@ -94,9 +109,10 @@ flowchart TB
 ## Intégration et livraison continues : GitHub Actions
 
 Le workflow `ci.yml` s'exécute sur chaque pull request vers `master`, sur chaque push sur
-`master` et à la demande. Les éléments en pointillés sont prévus par l'issue
-[TheFatAndFurious/MedHead#21](https://github.com/TheFatAndFurious/MedHead/issues/21) et
-n'étaient pas encore sur `master` au commit de référence.
+`master`, sur chaque tag `v*` et à la demande. Les trois jobs de vérification tournent sur
+chaque déclenchement ; les deux jobs de livraison ne tournent jamais pour une pull
+request. Ils ont été ajoutés par
+[TheFatAndFurious/MedHead#21](https://github.com/TheFatAndFurious/MedHead/issues/21).
 
 ```mermaid
 flowchart LR
@@ -105,38 +121,45 @@ flowchart LR
         direction LR
         pr["Pull request<br/>vers master"]
         master["Branche master"]
-        tag["Tag vX.Y.Z"]
+        tag["Tag vX.Y.Z<br/>sur master"]
         subgraph actions["GitHub Actions : workflow ci.yml"]
             direction TB
             fci["<b>frontend-ci</b><br/>Node 24<br/>npm ci, test, check, build<br/>docker build runtime et dev"]
-            bci["<b>backend-ci</b><br/>Java 21 Temurin<br/>PostGIS et Redis TLS via Compose<br/>mvnw verify avec tests d'intégration<br/>contrôle des suites exécutées<br/>docker build medhead:ci"]
-            publish["<b>publish</b><br/>build-push des images"]
-            release["<b>release</b><br/>JAR à la version du tag"]
+            bci["<b>backend-ci</b><br/>Java 21 Temurin, cache Maven<br/>PostGIS et Redis TLS via Compose<br/>mvnw verify : unitaires, intégration,<br/>acceptation Cucumber<br/>contrôle des suites exécutées<br/>docker build medhead:ci"]
+            e2e["<b>e2e</b><br/>pile de démonstration Compose<br/>Playwright, Chromium"]
+            publish["<b>publish</b><br/>build-push des deux images<br/>labels OCI revision et version"]
+            release["<b>release</b><br/>JAR à la version du tag<br/>notes générées"]
         end
-        artefacts[("Artefacts du run<br/>backend-jar<br/>backend-test-reports<br/>conservés 7 jours")]
+        cache[("Cache Actions<br/>dépôt Maven<br/>et wrapper")]
+        artefacts[("Artefacts du run, 7 jours<br/>backend-jar, backend-test-reports,<br/>cucumber-acceptance-report,<br/>playwright-report")]
         ghcr[("GHCR<br/>ghcr.io/thefatandfurious/medhead-api<br/>ghcr.io/thefatandfurious/medhead-frontend")]
         releases[("GitHub Release<br/>JAR et notes")]
     end
 
     dev -- "git push, gh pr create" --> pr
     pr -- "merge commit" --> master
+    master -- "git tag -a, git push" --> tag
     pr --> fci
     pr --> bci
     master --> fci
     master --> bci
+    tag --> fci
+    tag --> bci
+    bci <-- "enregistre, restaure" --> cache
+    fci --> e2e
+    bci --> e2e
+    e2e -. "restaure" .-> cache
     bci --> artefacts
-    fci -.-> publish
-    bci -.-> publish
-    publish -. "tags sha-xxxxxxx et master,<br/>ou X.Y.Z et latest" .-> ghcr
-    tag -.-> release
-    release -.-> releases
+    e2e --> artefacts
+    e2e -- "push sur master ou tag" --> publish
+    publish -- "sha-xxxxxxx et master,<br/>ou X.Y.Z et latest" --> ghcr
+    publish -- "tag uniquement" --> release
+    release --> releases
 
     classDef job fill:#438dd5,stroke:#2e6295,color:#ffffff
     classDef stockage fill:#2e6295,stroke:#1e4470,color:#ffffff
-    classDef prevu fill:#ffffff,stroke:#6b6b6b,color:#333333,stroke-dasharray:5 5
-    class fci,bci job
-    class artefacts stockage
-    class publish,release,ghcr,releases,tag prevu
+    class fci,bci,e2e,publish,release job
+    class cache,artefacts,ghcr,releases stockage
 ```
 
 ### Étapes du pipeline
@@ -145,13 +168,22 @@ flowchart LR
   (`npm test`), la vérification des types (`npm run check`) et le build, puis construit les
   deux cibles Docker du front.
 - **backend-ci** : démarre PostGIS et Redis en TLS avec `docker-compose.test.yaml`, lance
-  `./mvnw clean verify` avec les tests d'intégration activés, vérifie que les quatre suites
-  d'intégration ont bien tourné sans être ignorées, construit l'image de l'API et dépose le
-  JAR et les rapports de tests en artefacts.
-- **publish** et **release** (prévus, #21) : publication des deux images sur GHCR après un
-  push sur `master` ou un tag `v*`, et création d'une GitHub Release avec le JAR sur un
-  tag. Les images porteront les labels OCI de révision et de version, pour retrouver le
-  commit d'origine.
+  `./mvnw clean verify` avec les tests d'intégration activés, vérifie que les cinq suites
+  d'intégration et d'acceptation ont bien tourné sans test ignoré, construit l'image de
+  l'API à partir du dépôt Maven du runner et dépose le JAR, les rapports de tests et le
+  rapport Cucumber en artefacts. Le dépôt Maven est mis en cache ; la clé dépend du
+  `pom.xml`, du wrapper et du `Dockerfile`, et un nouveau cache part du plus récent.
+- **e2e** : après `frontend-ci` et `backend-ci`, démarre la pile de démonstration avec
+  Docker Compose (avec `docker-compose.ci.yaml`), puis lance les parcours Playwright dans
+  Chromium et dépose le rapport HTML. OSRM n'est pas démarré : la route `by-road` est
+  couverte par les tests d'intégration, avec un faux serveur d'itinéraire.
+- **publish** : après les trois jobs, sur un push sur `master` ou un tag `v*`, publie les
+  images de l'API et du front sur GHCR, étiquetées `sha-<commit>` et `master`, ou
+  `X.Y.Z` et `latest` sur un tag. Les labels OCI `revision` et `version` permettent de
+  retrouver le commit d'origine. Seul ce job a la permission `packages: write`.
+- **release** : sur un tag `vX.Y.Z`, construit le JAR à la version `X.Y.Z` et crée la
+  GitHub Release, avec le JAR et des notes générées depuis les pull requests. Seul ce job
+  a la permission `contents: write`.
 
 ### Cible de production (hors PoC)
 
