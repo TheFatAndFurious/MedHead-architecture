@@ -6,12 +6,15 @@ l'événement `BedReserved` dans Redis Streams.
 > Établi à partir du commit
 > [`b31cfc3`](https://github.com/TheFatAndFurious/MedHead/tree/b31cfc3) de `master`, puis mis à jour
 > pour la publication par lots ([#40](https://github.com/TheFatAndFurious/MedHead/issues/40)) et le
-> réveil en mémoire du publieur ([#41](https://github.com/TheFatAndFurious/MedHead/issues/41)).
+> réveil en mémoire du publieur ([#41](https://github.com/TheFatAndFurious/MedHead/issues/41)), et complété
+> par la route par trajet routier ([#37](https://github.com/TheFatAndFurious/MedHead/issues/37)), au commit
+> [`412d1ab`](https://github.com/TheFatAndFurious/MedHead/tree/412d1ab).
 > Sources : [`+page.server.ts`](https://github.com/TheFatAndFurious/MedHead/blob/master/frontend/src/routes/%2Bpage.server.ts),
 > [`hooks.server.ts`](https://github.com/TheFatAndFurious/MedHead/blob/master/frontend/src/hooks.server.ts),
 > [`HospitalReservationController.java`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/java/com/example/medhead/hospital/api/HospitalReservationController.java),
 > [`ReserveNearestAvailableBedService.java`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/java/com/example/medhead/hospital/application/ReserveNearestAvailableBedService.java),
 > [`HospitalRepository.java`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/java/com/example/medhead/hospital/persistence/HospitalRepository.java),
+> [`OsrmClient.java`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/java/com/example/medhead/hospital/application/OsrmClient.java),
 > [`ReservationRequestRepository.java`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/java/com/example/medhead/hospital/persistence/ReservationRequestRepository.java),
 > [`V7__drop_outbox_notify_trigger.sql`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/resources/db/migration/V7__drop_outbox_notify_trigger.sql)
 > et le paquet [`outbox`](https://github.com/TheFatAndFurious/MedHead/tree/master/src/main/java/com/example/medhead/outbox).
@@ -77,6 +80,60 @@ sequenceDiagram
 | Clé `Idempotency-Key` déjà utilisée pour une autre demande | `422 Unprocessable Content` | Le front invite à recharger la page pour obtenir une nouvelle clé. |
 | Jeton absent, expiré ou sans le rôle `REGULATEUR` | `401` ou `403` | Le front invite à se reconnecter. |
 | Pas de réponse de l'API (délai de 10 s dépassé, coupure) | aucune | Le front garde la **même** clé et propose de renvoyer la demande : si la réservation a été enregistrée, elle est renvoyée sans consommer de second lit. |
+
+## Variante : réserver selon le trajet routier
+
+La route `POST /api/v1/hospitals/reservations/by-road` classe les hôpitaux par durée de
+trajet en voiture, calculée par OSRM ([ADR 0007](../adr/0007-trajet-routier-osrm.md)).
+Elle n'est pas appelée par le front : un client l'appelle directement avec le même jeton,
+le même corps et le même en-tête `Idempotency-Key`. **OSRM est interrogé avant
+l'ouverture de la transaction**, pour ne garder aucun verrou pendant l'appel réseau. La
+fin du traitement (outbox, demande idempotente, `COMMIT`, réveil du publieur) est
+identique à la route PostGIS.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client de l'API<br/>(rôle REGULATEUR)
+    participant A as API Spring Boot
+    participant P as PostgreSQL + PostGIS
+    participant O as OSRM<br/>(auto-hébergé)
+
+    C->>A: POST /api/v1/hospitals/reservations/by-road<br/>Authorization: Bearer, Idempotency-Key<br/>(latitude, longitude, specialtyCode)
+    A->>P: SELECT reservation_request (sub, clé)
+    alt Demande déjà acceptée avec cette clé
+        P-->>A: Réponse enregistrée
+        A-->>C: 201 Created + Idempotent-Replayed: true<br/>(OSRM n'est pas rappelé)
+    else Nouvelle demande
+        A->>P: Hôpitaux avec la spécialité et au moins un lit libre<br/>(hors transaction)
+        P-->>A: Candidats et leurs positions
+        A->>O: GET /table/v1/driving/{urgence};{candidats}<br/>sources=0, annotations=duration,distance<br/>par lots de 99 destinations
+        alt OSRM injoignable, délai dépassé ou réponse inexploitable
+            O--xA: Erreur
+            A-->>C: 503 urn:problem:road-routing-unavailable
+            Note over C,A: Le client peut renvoyer la demande<br/>sur la route PostGIS.
+        else Durées et distances routières
+            O-->>A: Une ligne de matrice (durée en s, distance en m)
+            A->>A: Écarte les hôpitaux à plus de 1 km du réseau,<br/>trie par durée puis par identifiant
+            A->>P: BEGIN, pg_advisory_xact_lock(sub + clé), relit la demande
+            loop Candidats dans l'ordre des durées
+                A->>P: UPDATE hospital SET available_beds = available_beds - 1<br/>WHERE id = candidat AND available_beds > 0
+                P-->>A: 1 ligne : candidat retenu<br/>0 ligne : candidat suivant
+            end
+            A->>P: INSERT bed_reservation, event_outbox, reservation_request
+            A->>P: COMMIT
+            A-->>C: 201 Created (hôpital, distance routière,<br/>travelDurationSeconds, lits restants)
+        end
+    end
+```
+
+| Situation propre à cette route | Réponse |
+| --- | --- |
+| Des hôpitaux ont un lit, mais aucun n'est joignable par le réseau routier chargé | `422 Unprocessable Content`, `urn:problem:no-road-route` |
+| OSRM indisponible ou réponse inexploitable | `503 Service Unavailable`, `urn:problem:road-routing-unavailable` |
+| Tous les candidats classés ont perdu leur dernier lit pendant le calcul | `404 Not Found`, sans nouvelle recherche |
+
+Les autres cas d'échec sont ceux de la route PostGIS, décrits plus haut.
 
 ## Partie asynchrone : publier
 
