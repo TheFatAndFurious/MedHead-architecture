@@ -2,7 +2,10 @@
 
 ## Statut
 
-Acceptée.
+Acceptée. Complétée le 25 novembre 2026 par l'[ADR 0007](0007-trajet-routier-osrm.md),
+qui ajoute une seconde route classant les hôpitaux par temps de trajet routier. La
+recherche PostGIS décrite ici reste la route principale, celle du front et des
+campagnes de charge.
 
 ## Contexte
 
@@ -37,7 +40,9 @@ transaction** (voir [ADR 0006](0006-reserver-puis-publier.md)).
   géographiques, mais une seconde source de vérité à synchroniser avec le compteur de
   lits, avec un risque de proposer un hôpital déjà complet.
 - **Service d'itinéraire externe** (temps de trajet réel) : plus juste métier, mais
-  dépendance à un tiers, latence et coût à chaque demande. Écarté pour la PoC.
+  dépendance à un tiers, latence et coût à chaque demande. Écarté comme mécanisme
+  **principal** de recherche. *Repris ensuite en complément, avec un serveur OSRM
+  auto-hébergé et une route distincte ([ADR 0007](0007-trajet-routier-osrm.md)).*
 - **Type `geometry` ou extension `earthdistance`** : `geometry` calcule dans un plan, ce
   qui fausse les distances sans projection adaptée ; `earthdistance` est moins complet que
   PostGIS.
@@ -47,8 +52,10 @@ transaction** (voir [ADR 0006](0006-reserver-puis-publier.md)).
 - La recherche s'appuie sur un index, et la cohérence avec le compteur de lits est
   garantie par la transaction.
 - La distance est **à vol d'oiseau**, pas un temps de trajet. C'est une simplification
-  assumée de la PoC : un service d'itinéraire pourrait affiner le classement des
-  hôpitaux les plus proches en production.
+  assumée de cette route. Depuis le 25 novembre 2026, la route
+  `POST /api/v1/hospitals/reservations/by-road` classe les candidats par temps de trajet
+  avec OSRM ([ADR 0007](0007-trajet-routier-osrm.md)) ; la route PostGIS sert aussi de
+  repli quand OSRM est indisponible.
 - La base doit disposer de PostGIS : la PoC construit sa propre image
   (`medhead-postgis:17`), dont le build dépend encore d'`apt-get`
   ([#15](https://github.com/TheFatAndFurious/MedHead/issues/15)).

@@ -31,9 +31,10 @@ reporting/rapport-poc.md  document de reporting de la PoC
 ### Documents fournis
 
 Le dossier [`docs/fournis/`](docs/fournis/) accueille les cinq documents PDF remis au
-lancement de la mission, parmi lesquels « Principes de l'architecture », « Déclaration des
-travaux », « Document de définition de l'architecture » et « Exigences ». Ils sont
-conservés tels quels.
+lancement de la mission : « Exigences pour le développement de la PoC », « Principes de
+l'architecture », « Déclaration des travaux d'architecture », « Document de définition de
+l'architecture » et « Données de référence sur les spécialités NHS ». Ils sont conservés
+tels quels.
 
 ### Diagrammes
 
@@ -44,9 +45,9 @@ indique le commit de référence et les fichiers sources dont il est tiré.
 | Diagramme | Objet |
 | --- | --- |
 | [Contexte (C4 niveau 1)](diagrammes/contexte.md) | Les utilisateurs de MedHead et les systèmes avec lesquels il échange. |
-| [Conteneurs (C4 niveau 2)](diagrammes/conteneurs.md) | Le front SvelteKit, l'API Spring Boot, PostGIS, Redis, Keycloak et les futurs consommateurs d'événements. |
-| [Séquence de réservation](diagrammes/sequence-reservation.md) | Du formulaire à l'événement `BedReserved` dans Redis Streams. |
-| [Déploiement](diagrammes/deploiement.md) | Docker Compose en local, la CI GitHub Actions et la publication des images. |
+| [Conteneurs (C4 niveau 2)](diagrammes/conteneurs.md) | Le front SvelteKit, l'API Spring Boot, PostGIS, Redis, Keycloak, le serveur d'itinéraire OSRM, le consommateur de démonstration et les futurs consommateurs d'événements. |
+| [Séquence de réservation](diagrammes/sequence-reservation.md) | Du formulaire à l'événement `BedReserved` dans Redis Streams, et la variante par trajet routier. |
+| [Déploiement](diagrammes/deploiement.md) | Docker Compose en local, la CI GitHub Actions, la publication des images et des releases. |
 
 ### Décisions d'architecture (ADR)
 
@@ -61,6 +62,7 @@ Conséquences.
 | [0004](adr/0004-authentification-keycloak-sessions-serveur.md) | Keycloak OIDC et sessions côté serveur | Acceptée |
 | [0005](adr/0005-postgis-recherche-proximite.md) | PostGIS pour la recherche de proximité | Acceptée |
 | [0006](adr/0006-reserver-puis-publier.md) | Réserver le lit, puis publier l'événement | Acceptée |
+| [0007](adr/0007-trajet-routier-osrm.md) | Classement par trajet routier avec OSRM, en complément de PostGIS | Acceptée |
 
 ### Reporting
 

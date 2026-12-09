@@ -13,12 +13,13 @@ l'écart entre la PoC et la production (phase F).
 | Dépôt de code | [TheFatAndFurious/MedHead](https://github.com/TheFatAndFurious/MedHead) |
 | Commit de référence | [`ce8dbf4`](https://github.com/TheFatAndFurious/MedHead/commit/ce8dbf4de37e7868b64ddca32df5210ce0705fe8) de `master`, version `0.1.0-SNAPSHOT` |
 | Exécution de CI de référence | [Run 45066204052](https://github.com/TheFatAndFurious/MedHead/actions/runs/45066204052) du 22 novembre 2026 sur ce commit : `frontend-ci`, `backend-ci`, `e2e` et `publish` réussis |
-| Campagnes de charge | [Résultats du 22 novembre 2026](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-22.md) |
-| Décisions d'architecture | [ADR 0001 à 0006](../adr/) |
+| État du code décrit | Commit [`412d1ab`](https://github.com/TheFatAndFurious/MedHead/commit/412d1ab328393e903bcede5875f3f73459b9e22b) de `master` (2 décembre 2026). Les changements depuis le commit de référence sont listés en [4.1](#évolutions-depuis-le-commit-de-référence) |
+| Campagnes de charge | [Résultats du 22 novembre 2026](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-22.md), [du 25 novembre 2026](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-25.md) et [du 25 novembre 2026, lots et réveil en mémoire](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-25-lots.md) |
+| Décisions d'architecture | [ADR 0001 à 0007](../adr/) |
 | Diagrammes | [Contexte](../diagrammes/contexte.md), [conteneurs](../diagrammes/conteneurs.md), [séquence de réservation](../diagrammes/sequence-reservation.md), [déploiement](../diagrammes/deploiement.md) |
-| Documents fournis | Exigences pour le développement de la PoC, Principes de l'architecture, Déclaration des travaux d'architecture, Document de définition de l'architecture ([`docs/fournis/`](../docs/fournis/)) |
+| Documents fournis | Exigences pour le développement de la PoC, Principes de l'architecture, Déclaration des travaux d'architecture, Document de définition de l'architecture, Données de référence sur les spécialités NHS ([`docs/fournis/`](../docs/fournis/)) |
 
-<!-- TODO Matt : déposer les quatre PDF fournis dans docs/fournis/ et vérifier que le lien ci-dessus les atteint. -->
+<!-- TODO Matt : déposer les cinq PDF fournis dans docs/fournis/ et vérifier que le lien ci-dessus les atteint. -->
 
 ## Correspondance avec la grille d'évaluation
 
@@ -57,7 +58,8 @@ utilisateurs quant à la simplicité d'un tel système.
 Pour la partie technique, la PoC doit montrer qu'un service peut, pour une urgence
 localisée et une spécialité donnée :
 
-- proposer l'hôpital le plus proche qui possède cette spécialité et un lit disponible ;
+- proposer l'hôpital le plus proche qui possède cette spécialité et un lit disponible, à
+  vol d'oiseau ou, en complément, selon le temps de trajet routier ;
 - y réserver ce lit sans double attribution, même sous des demandes concurrentes ;
 - publier un événement exploitable par d'autres systèmes de la plateforme ;
 - répondre assez vite pour un usage en temps réel, sous la charge attendue ;
@@ -96,13 +98,13 @@ simplifications ainsi :
 
 | Élément | Construit | Simulé ou hors périmètre |
 | --- | --- | --- |
-| API de réservation | Service Spring Boot complet : recherche de l'hôpital le plus proche (PostGIS), réservation transactionnelle, idempotence des demandes, outbox, sécurité JWT | — |
+| API de réservation | Service Spring Boot complet : recherche de l'hôpital le plus proche (PostGIS), seconde route classant les hôpitaux par temps de trajet (OSRM), réservation transactionnelle, idempotence des demandes, outbox, sécurité JWT | — |
 | Interface graphique | Front SvelteKit : connexion, carte des hôpitaux, formulaire lieu et spécialité, affichage de l'hôpital retenu | La localisation se choisit parmi huit lieux de démonstration du Grand Londres, pas par saisie libre ([README du front](https://github.com/TheFatAndFurious/MedHead/blob/master/frontend/README.md#carte-des-hôpitaux-et-lieux-durgence)) |
 | Référentiel des spécialités | Les 80 spécialités du référentiel NHS, chargées par une migration Flyway ([README](https://github.com/TheFatAndFurious/MedHead/blob/master/README.md#démarrage-avec-docker)) | — |
 | Référentiel hospitalier | Tables `hospital` et `hospital_specialty`, compteur de lits mis à jour à chaque réservation | Données fictives : 12 hôpitaux de démonstration dans le Grand Londres ([`seed-demo.sql`](https://github.com/TheFatAndFurious/MedHead/blob/master/docker/seed/seed-demo.sql)) ; aucune alimentation par les systèmes hospitaliers réels |
 | Événements | Publication de `BedReserved` dans Redis Streams, avec un groupe de consommateurs créé et un consommateur de démonstration qui journalise et acquitte les événements | Aucun consommateur métier (hôpital receveur, tableau de bord) n'est construit |
 | Identité | Keycloak, OpenID Connect, rôles `LECTEUR` et `REGULATEUR` | Comptes de démonstration ; le fournisseur d'identité du consortium n'est pas intégré |
-| Distance | Distance à vol d'oiseau sur l'ellipsoïde WGS 84 | Pas de temps de trajet réel ([ADR 0005](../adr/0005-postgis-recherche-proximite.md)) |
+| Distance | Route principale : distance à vol d'oiseau sur l'ellipsoïde WGS 84 ([ADR 0005](../adr/0005-postgis-recherche-proximite.md)). Route `by-road` : durée et distance routières calculées par un serveur OSRM auto-hébergé sur le réseau OpenStreetMap du Grand Londres ([ADR 0007](../adr/0007-trajet-routier-osrm.md)) | Pas de trafic en temps réel (profil voiture standard) ; la route `by-road` n'est pas utilisée par le front |
 | Données patient | Aucune : la demande ne contient qu'un lieu et une spécialité | Pas de dossier patient, pas de tri selon les symptômes (hors projet selon le Document de définition de l'architecture, p. 16) |
 | Déploiement | Docker Compose sur un poste, images publiées sur GHCR par la CI | Pas d'environnement de production, pas d'orchestrateur |
 
@@ -130,7 +132,7 @@ applicatif ([ADR 0001](../adr/0001-backend-java-spring-boot.md)).
 - support à long terme, avec une fin de support plus lointaine que Java 17 ;
 - `record` pour les commandes, réponses et événements immuables (`ReserveBedCommand`,
   `HospitalReservationResponse`, `BedReservedEvent`) ;
-- API de fils modernes, utilisées pour le fil d'écoute de l'outbox.
+- API de fils modernes, utilisées pour le fil du publieur de l'outbox.
 
 **Spring Boot 4.1** (4.1.1 au commit de référence) couvre chaque besoin de l'API par
 une brique standard, sans code d'infrastructure à écrire :
@@ -196,9 +198,10 @@ modification de l'API.
 | Technologie | Rôle dans la PoC | Pourquoi | Alternative écartée |
 | --- | --- | --- | --- |
 | **PostgreSQL 17 + PostGIS** | Base de réservation, recherche de l'hôpital le plus proche | Le type `geography` calcule les distances en mètres, et un index GiST résout le tri par distance (`<->`). La recherche et le décrément du lit restent dans la même transaction ([ADR 0005](../adr/0005-postgis-recherche-proximite.md)). | Calcul de distance en Java sur toute la table ; Elasticsearch ou Redis GEO, qui ajouteraient une seconde source de vérité à synchroniser avec le compteur de lits |
+| **OSRM** | Temps de trajet routier vers les hôpitaux candidats, pour la route `by-road` | Moteur d'itinéraire open source, auto-hébergé : la position de l'urgence ne quitte pas l'infrastructure ; matrice `table` rapide grâce aux *Contraction Hierarchies* ; appelé hors de la transaction de réservation ([ADR 0007](../adr/0007-trajet-routier-osrm.md)) | Service commercial (Google, HERE, Mapbox : positions envoyées à un tiers) ; GraphHopper ou Valhalla (comparables) ; pgRouting (calcul dans la base, déjà la ressource limitante sous charge) |
 | **Redis 8.2 Streams** | Bus d'événements de la PoC (`BedReserved`) et stockage des sessions du front | Journal persistant, groupes de consommateurs et acquittements dans un seul conteneur, déjà nécessaire pour les sessions ([ADR 0003](../adr/0003-outbox-transactionnelle-redis-streams.md)) | Kafka (adapté à la production, mais un cluster à exploiter) ; Redis Pub/Sub (aucun stockage) ; RabbitMQ (pas de relecture par défaut) |
 | **Keycloak 26** | Fournisseur d'identité OpenID Connect, rôles `LECTEUR` et `REGULATEUR` | Standard OIDC, open source, hébergeable sur place : l'API ne dépend que de jetons standard ([ADR 0004](../adr/0004-authentification-keycloak-sessions-serveur.md)) | Authentification maison dans l'API ; fournisseur SaaS (données d'identité hors de l'infrastructure) |
-| **Flyway** | Migrations versionnées du schéma (`V1` à `V6`) et chargement du référentiel des spécialités | Schéma reproductible, appliqué au démarrage de l'API, intégré à Spring Boot ([migrations](https://github.com/TheFatAndFurious/MedHead/tree/master/src/main/resources/db/migration)) | Génération du schéma par Hibernate (non maîtrisée en production) ; Liquibase (équivalent, plus verbeux pour du SQL simple) |
+| **Flyway** | Migrations versionnées du schéma (`V1` à `V7`) et chargement du référentiel des spécialités | Schéma reproductible, appliqué au démarrage de l'API, intégré à Spring Boot ([migrations](https://github.com/TheFatAndFurious/MedHead/tree/master/src/main/resources/db/migration)) | Génération du schéma par Hibernate (non maîtrisée en production) ; Liquibase (équivalent, plus verbeux pour du SQL simple) |
 | **k6** | Tests de charge et de stress de l'API | Scénarios versionnés en JavaScript, débit d'arrivée imposé et seuils automatisables ([stratégie](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/strategie-tests-charge.md)) | JMeter (scénarios XML peu lisibles en revue) ; Gatling (scénarios en Scala ou Java, plus lourds à maintenir pour un seul point d'accès) |
 | **ArchUnit** | Test d'architecture : sens des dépendances `api` → `application` → `persistence` → `domain` | La règle fait échouer le build si une couche dépend d'une couche supérieure ([`ArchitectureTest`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/test/java/com/example/medhead/ArchitectureTest.java)) | Découpage en modules Maven (plus lourd pour un seul service) ; revue manuelle seule |
 | **Cucumber** | Test d'acceptation du scénario du document d'exigences, en français | Le scénario du PDF est exécuté tel quel, en langage métier, comme le demandent les principes B4 et C3 (BDD) ([`intervention-urgence.feature`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/test/resources/features/intervention-urgence.feature)) | Test JUnit nommé d'après le scénario : moins lisible par un interlocuteur métier |
@@ -225,7 +228,7 @@ l'architecture demande la même isolation.
 
 | Donnée | Où elle circule | Où elle est conservée |
 | --- | --- | --- |
-| **Position de l'urgence** (latitude, longitude) | Navigateur → front → API, dans la demande de réservation | Nulle part en clair. `reservation_request` n'en garde qu'une empreinte SHA-256, mêlée à la spécialité, pour reconnaître une demande rejouée ([`V6__create_reservation_request.sql`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/resources/db/migration/V6__create_reservation_request.sql)). La réponse conservée contient la distance à l'hôpital, pas la position. |
+| **Position de l'urgence** (latitude, longitude) | Navigateur → front → API, dans la demande de réservation ; pour la route `by-road`, API → serveur OSRM hébergé avec la PoC, qui ne la conserve pas | Nulle part en clair. `reservation_request` n'en garde qu'une empreinte SHA-256, mêlée à la spécialité, pour reconnaître une demande rejouée ([`V6__create_reservation_request.sql`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/resources/db/migration/V6__create_reservation_request.sql)). La réponse conservée contient la distance à l'hôpital, pas la position. |
 | **Spécialité demandée** | Même chemin | `bed_reservation.specialty_code`, l'outbox et l'événement `BedReserved` ([`V4__create_bed_reservation_and_event_outbox.sql`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/resources/db/migration/V4__create_bed_reservation_and_event_outbox.sql)) |
 | **Identité de l'opérateur** (régulateur ou lecteur) | Keycloak, puis jeton d'accès et session serveur du front | Compte dans la base de Keycloak ; identifiant `sub` du jeton dans `reservation_request.requested_by`, pour tracer l'auteur de chaque réservation ; session Redis du front ([guide d'authentification](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/authentification.md#session-web)) |
 | Hôpitaux, lits, spécialités | API, front, événements | Tables `hospital`, `specialty`, `hospital_specialty` : données d'établissements, pas de données personnelles |
@@ -261,7 +264,7 @@ signature, l'émetteur et l'audience du jeton, puis applique les rôles
 | --- | --- |
 | Santé de l'API (`/actuator/health`, `liveness`, `readiness`) et `/actuator/info` | Public |
 | Consulter les hôpitaux et les spécialités | `LECTEUR` ou `REGULATEUR` |
-| Réserver un lit | `REGULATEUR` |
+| Réserver un lit (routes PostGIS et `by-road`) | `REGULATEUR` |
 | Tout autre point d'accès | Refusé |
 
 Ces règles sont vérifiées par les 10 tests de
@@ -427,7 +430,7 @@ Le principe C4 (IV) demande que la PoC vise spécifiquement B1, B2, B3 et B4.
 | **A1** Primauté des principes | La PoC est confrontée à chaque principe dans cette matrice ; ses écarts sont justifiés et tracés. | Cette section, [ADR 0002](../adr/0002-front-sveltekit-derogation.md) (dérogation front) | — |
 | **A2** Maximiser les avantages pour l'entreprise | La PoC fournit des modules réutilisables par d'autres services : pipeline CI/CD, motif outbox, authentification OIDC à jetons côté serveur, contrat REST indépendant du front. | [`ci.yml`](https://github.com/TheFatAndFurious/MedHead/blob/master/.github/workflows/ci.yml), ADR [0003](../adr/0003-outbox-transactionnelle-redis-streams.md) et [0004](../adr/0004-authentification-keycloak-sessions-serveur.md) | — |
 | **A3** Conformité aux lois et aux règlements | Minimisation, contrôle d'accès, TLS vers les bases, données fictives ; référentiel des spécialités du NHS. | [3.1](#31-rgpd), [`V3__seed_nhs_specialties.sql`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/main/resources/db/migration/V3__seed_nhs_specialties.sql) | AIPD, registre, chiffrement au repos, purge (voir 3.1) |
-| **A4** Serment d'Hippocrate | « D'abord ne pas nuire » : jamais deux patients sur le même dernier lit, jamais de second lit consommé par une demande rejouée, refus explicite quand aucun lit n'est disponible plutôt qu'une orientation hasardeuse. | Tests de concurrence et d'idempotence de [`BedReservationIntegrationTest`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/test/java/com/example/medhead/hospital/application/BedReservationIntegrationTest.java) ; aucune surréservation sous charge ([4.2](#42-performance-de-lapi)) | Distance à vol d'oiseau ; message « aucun lit » affiché pour tout `404` ([#10](https://github.com/TheFatAndFurious/MedHead/issues/10)) |
+| **A4** Serment d'Hippocrate | « D'abord ne pas nuire » : jamais deux patients sur le même dernier lit, jamais de second lit consommé par une demande rejouée, refus explicite quand aucun lit n'est disponible plutôt qu'une orientation hasardeuse. | Tests de concurrence et d'idempotence de [`BedReservationIntegrationTest`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/test/java/com/example/medhead/hospital/application/BedReservationIntegrationTest.java) ; aucune surréservation sous charge ([4.2](#42-performance-de-lapi)) | Le front utilise encore la route à vol d'oiseau ; le temps de trajet (route `by-road`, [ADR 0007](../adr/0007-trajet-routier-osrm.md)) ignore le trafic ; message « aucun lit » affiché pour tout `404` ([#10](https://github.com/TheFatAndFurious/MedHead/issues/10)) |
 | **B1** Continuité des activités | Services sans état et réplicables ; publication de l'outbox reprise automatiquement après panne de Redis, sans bloquer les réservations ; idempotence pour rejouer une demande sans risque ; santé et métriques Actuator ; tests de charge et de stress. | [README, Réservation d'un lit et outbox](https://github.com/TheFatAndFurious/MedHead/blob/master/README.md#réservation-dun-lit-et-outbox), [résultats de charge](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-22.md) | Une seule instance de chaque conteneur ; pas de plan de reprise d'activité ni de SLI suivis en continu ; outbox en retard sous forte charge ([5.2](#52-loutbox-sous-charge)) ; [#2](https://github.com/TheFatAndFurious/MedHead/issues/2), [#7](https://github.com/TheFatAndFurious/MedHead/issues/7), [#8](https://github.com/TheFatAndFurious/MedHead/issues/8) |
 | **B2** Séparation fine des préoccupations | Un contexte borné par service ; couches vérifiées par ArchUnit ; front, API, identité et bus séparés ; dépendances documentées par les diagrammes C4. | [`ArchitectureTest`](https://github.com/TheFatAndFurious/MedHead/blob/master/src/test/java/com/example/medhead/ArchitectureTest.java), [diagramme de conteneurs](../diagrammes/conteneurs.md) | Redis partagé par l'API et les sessions du front ([#3](https://github.com/TheFatAndFurious/MedHead/issues/3)) |
 | **B3** Intégration et livraison continues | Pipeline déclenché par chaque pull request, push sur `master` et tag `v*` ; artefacts nommés par SHA ; images GHCR étiquetées par commit ; release automatique sur tag ; petites pull requests liées à une issue. | [`ci.yml`](https://github.com/TheFatAndFurious/MedHead/blob/master/.github/workflows/ci.yml), [README, Intégration continue](https://github.com/TheFatAndFurious/MedHead/blob/master/README.md#intégration-continue), [run de référence](https://github.com/TheFatAndFurious/MedHead/actions/runs/45066204052) | Aucune release taguée à la date du rapport ; actions référencées par tag ([#12](https://github.com/TheFatAndFurious/MedHead/issues/12)) |
@@ -448,7 +451,8 @@ d'exigences est exécuté tel quel et réussit : pour une urgence en cardiologie
 l'hôpital Fred Brooks, l'API propose l'hôpital Fred Brooks, y réserve un lit et publie
 l'événement `BedReserved`. Le parcours complet fonctionne dans un navigateur, de la
 connexion du régulateur à l'affichage de l'hôpital retenu. Toutes les suites de tests
-réussissent sur le commit de référence, sans test ignoré.
+réussissent sur le commit de référence, sans test ignoré. Les tests ajoutés depuis,
+notamment pour la route par trajet routier, sont décrits à la fin de cette section.
 
 #### Scénario du document d'exigences (Cucumber)
 
@@ -526,6 +530,24 @@ pas un pourcentage de lignes.
   puis publie (voir [5.1](#51-réserver-puis-publier-ou-publier-pour-réserver)).
 - Le front affiche « aucun lit disponible » pour toute réponse `404`
   ([#10](https://github.com/TheFatAndFurious/MedHead/issues/10)).
+- Le front appelle uniquement la route à vol d'oiseau. La route par trajet routier
+  (`/by-road`) n'est utilisable que par un appel direct à l'API, et OSRM ne fait pas
+  partie de la pile démarrée par défaut ([ADR 0007](../adr/0007-trajet-routier-osrm.md)).
+
+#### Évolutions depuis le commit de référence
+
+Entre le commit de référence `ce8dbf4` (22 novembre 2026) et le commit `412d1ab`
+(2 décembre 2026), trois lots ont été fusionnés sur `master` :
+
+| Lot | Changement | Tests ajoutés ou modifiés |
+| --- | --- | --- |
+| Outbox ([#6](https://github.com/TheFatAndFurious/MedHead/issues/6), [#40](https://github.com/TheFatAndFurious/MedHead/issues/40), [#41](https://github.com/TheFatAndFurious/MedHead/issues/41)) | Groupes Redis créés une seule fois, consommateur de démonstration, publication par lots (une transaction et un pipeline `XADD` par lot), réveil du publieur en mémoire et suppression du déclencheur `NOTIFY` (migration `V7`) | 4 tests d'intégration de l'outbox et 1 test des métriques du publieur ; 11 tests de l'outillage de charge (relevés disque) |
+| Trajet routier ([#37](https://github.com/TheFatAndFurious/MedHead/issues/37)) | Route `POST /api/v1/hospitals/reservations/by-road`, classement par durée de trajet OSRM, erreurs `422` et `503` ([ADR 0007](../adr/0007-trajet-routier-osrm.md)) | 4 tests d'intégration avec un faux serveur OSRM : candidat le plus rapide et rejeu sans nouvel appel, candidat suivant quand le premier perd son dernier lit, `503` puis repli sur PostGIS, distinction `422` / `404` ; tests de sécurité étendus à la nouvelle route |
+| CI ([#44](https://github.com/TheFatAndFurious/MedHead/issues/44)) | Cache Maven complet, réutilisé par la construction de l'image de l'API dans les jobs `backend-ci`, `e2e` et `publish` | — |
+
+Au commit `412d1ab`, le code compte donc **102 tests automatisés exécutés par la CI** :
+29 unitaires et de composant pour l'API, 43 d'intégration, 3 scénarios d'acceptation,
+22 unitaires pour le front et 5 E2E. <!-- TODO Matt : vérifier que le dernier run de la CI sur master (412d1ab) est vert, puis ajouter son lien ici et dans l'annexe 6.2. -->
 
 ### 4.2 Performance de l'API
 
@@ -545,7 +567,7 @@ et des `verdict.json` de chaque exécution, dans
 
 | Élément | Valeur |
 | --- | --- |
-| Point d'accès mesuré | `POST /api/v1/hospitals/reservations`, avec un JWT et une clé `Idempotency-Key` neuve par requête |
+| Point d'accès mesuré | `POST /api/v1/hospitals/reservations` (route PostGIS), avec un JWT et une clé `Idempotency-Key` neuve par requête. La route `by-road` n'a pas été mesurée |
 | Profil | Échauffement de 2 min (exclu), nominal à 80 req/s pendant 5 min, pic à 800 req/s pendant 5 min, récupération à 80 req/s pendant 5 min |
 | Scénarios | « Réservations réussies » (toutes les demandes trouvent un lit) et « mixte » (50 % de réservations, 50 % de refus `404`) |
 | Données | 2 000 hôpitaux, dont 1 600 avec des lits |
@@ -652,6 +674,10 @@ par seconde est donc une exigence de déploiement, reprise dans le plan de remé
   avec un consommateur actif.
 - La latence mesurée est celle de l'API vue par k6. Elle n'inclut ni le front, ni le
   réseau d'un vrai poste de régulation.
+- **Route par trajet routier non mesurée** : elle ajoute un appel à OSRM (jusqu'à 1 s de
+  délai) et interroge tous les hôpitaux candidats, soit jusqu'à 21 appels avec les
+  2 000 hôpitaux du jeu de charge. L'exigence de 200 ms n'est démontrée que pour la route
+  PostGIS ([ADR 0007](../adr/0007-trajet-routier-osrm.md)).
 
 ## 5. Enseignements
 
@@ -750,8 +776,8 @@ point de passage un par un sur tout disque lent.
   événement ([#6](https://github.com/TheFatAndFurious/MedHead/issues/6)). *Depuis le
   25 novembre 2026, le groupe de consommateurs n'est plus créé qu'une fois, et non à
   chaque événement ([ADR 0003, Évolutions](../adr/0003-outbox-transactionnelle-redis-streams.md#évolutions)).
-  La publication par lots, une transaction et un pipeline `XADD` par lot, est en cours
-  ([#40](https://github.com/TheFatAndFurious/MedHead/issues/40)). Mesurée à
+  La publication par lots, une transaction et un pipeline `XADD` par lot, est fusionnée
+  sur `master` ([#40](https://github.com/TheFatAndFurious/MedHead/issues/40)). Mesurée à
   400 réservations/s, elle permet au publieur de suivre la charge (arriéré maximal de 594
   événements au lieu de 36 617), sans améliorer la latence de l'API* ;
 - tester la rétention du flux avec un consommateur actif ; protéger Redis d'un flux dont
@@ -783,7 +809,9 @@ point de passage un par un sur tout disque lent.
   de 498 à 30 ms, puis à 4 ms avec le réveil en mémoire* ;
 - borner l'attente de l'écoute `LISTEN`
   ([#7](https://github.com/TheFatAndFurious/MedHead/issues/7)) et isoler un événement
-  impossible à publier ([#8](https://github.com/TheFatAndFurious/MedHead/issues/8)) ;
+  impossible à publier ([#8](https://github.com/TheFatAndFurious/MedHead/issues/8)).
+  *Le réveil en mémoire ([#41](https://github.com/TheFatAndFurious/MedHead/issues/41)) a
+  supprimé la connexion `LISTEN` : #7 est devenue sans objet* ;
 - répartir la publication sur plusieurs instances (déjà possible grâce à
   `SKIP LOCKED`) ;
 - fixer un objectif de service sur le retard de publication (par exemple au p99) et le
@@ -806,7 +834,7 @@ l'arrivée du patient.
 | Réserver puis publier, au lieu de publier pour réserver | Invariant de capacité et réponse immédiate | [ADR 0006](../adr/0006-reserver-puis-publier.md) |
 | Redis Streams au lieu de Kafka | Un seul conteneur, déjà nécessaire pour les sessions | [ADR 0003](../adr/0003-outbox-transactionnelle-redis-streams.md) |
 | HTTP entre le front, l'API et Keycloak sur le réseau Docker ; Keycloak en mode développement | Démonstration locale, ports publiés sur `127.0.0.1` seulement | [#16](https://github.com/TheFatAndFurious/MedHead/issues/16) |
-| Distance à vol d'oiseau | Pas de dépendance à un service d'itinéraire | [ADR 0005](../adr/0005-postgis-recherche-proximite.md) |
+| Distance à vol d'oiseau pour la route principale et le front ; temps de trajet OSRM sans trafic, sur une route distincte | La route principale reste disponible sans service d'itinéraire ; OSRM auto-hébergé plutôt qu'un service tiers, pour ne pas envoyer la position de l'urgence hors de l'infrastructure | [ADR 0005](../adr/0005-postgis-recherche-proximite.md), [ADR 0007](../adr/0007-trajet-routier-osrm.md) |
 | Huit lieux d'urgence prédéfinis dans le front | Démonstration reproductible ; l'API accepte toute coordonnée | [4.1](#41-résultats-fonctionnels) |
 | Données fictives, comptes de démonstration | Principe C4 : aucune donnée réelle dans une PoC | [3.1](#31-rgpd) |
 | Une instance de chaque service sur un seul poste | Périmètre d'une PoC | [Diagramme de déploiement](../diagrammes/deploiement.md) |
@@ -820,9 +848,9 @@ encore d'issue sont signalés comme tels.
 | Étape | Objectif | Travaux |
 | --- | --- | --- |
 | **1. Avant tout déploiement hors poste local** | Sécurité minimale d'un environnement partagé | [#16](https://github.com/TheFatAndFurious/MedHead/issues/16) (HTTPS interne, Keycloak en production, secrets obligatoires) ; [#1](https://github.com/TheFatAndFurious/MedHead/issues/1) (rôle PostgreSQL) ; [#3](https://github.com/TheFatAndFurious/MedHead/issues/3) (comptes Redis) ; [#4](https://github.com/TheFatAndFurious/MedHead/issues/4) (CSP) ; [#5](https://github.com/TheFatAndFurious/MedHead/issues/5) (accès aux métriques) ; [#12](https://github.com/TheFatAndFurious/MedHead/issues/12) (actions CI par SHA) ; [#14](https://github.com/TheFatAndFurious/MedHead/issues/14) (fonds de carte) ; [#15](https://github.com/TheFatAndFurious/MedHead/issues/15) (image PostGIS) ; analyse automatique du code et des dépendances en CI (sans issue) |
-| **2. Fiabilité et débit des événements** | Retard de publication compatible avec le temps réel | [#6](https://github.com/TheFatAndFurious/MedHead/issues/6) (débit) ; [#2](https://github.com/TheFatAndFurious/MedHead/issues/2) (flux sans consommateur) ; [#7](https://github.com/TheFatAndFurious/MedHead/issues/7) (écoute sans délai) ; [#8](https://github.com/TheFatAndFurious/MedHead/issues/8) (événement bloquant) ; [#9](https://github.com/TheFatAndFurious/MedHead/issues/9) (événements orphelins) ; purge de l'outbox et premier consommateur réel (sans issue) ; réveil du publieur sans `NOTIFY` dans la transaction de réservation ([#41](https://github.com/TheFatAndFurious/MedHead/issues/41)) |
-| **3. Performance et exploitation** | Tenir 800 req/s par instance dans l'environnement cible, et le prouver | Dimensionner PostgreSQL d'après la campagne à 4 CPU ; expliquer le blocage de sept secondes du scénario mixte ; répéter les campagnes avec un générateur sur une autre machine ; [#13](https://github.com/TheFatAndFurious/MedHead/issues/13) (liste des hôpitaux sans limite) ; plusieurs instances derrière un répartiteur, SLI et alertes, plan de reprise d'activité (sans issue) |
-| **4. Conformité et intégration à la plateforme** | Passer de la PoC à un service de production | AIPD, registre des traitements, chiffrement au repos, durées de conservation appliquées ([3.1](#31-rgpd)) ; spécification OpenAPI ; mesure de la couverture de code ; intégration au fournisseur d'identité OIDC de l'État et à la passerelle d'API ; saisie libre de la localisation et temps de trajet réel (tous sans issue) ; [#10](https://github.com/TheFatAndFurious/MedHead/issues/10) (message du front sur `404`) |
+| **2. Fiabilité et débit des événements** | Retard de publication compatible avec le temps réel | [#6](https://github.com/TheFatAndFurious/MedHead/issues/6) (débit) ; [#2](https://github.com/TheFatAndFurious/MedHead/issues/2) (flux sans consommateur) ; [#7](https://github.com/TheFatAndFurious/MedHead/issues/7) (écoute sans délai) ; [#8](https://github.com/TheFatAndFurious/MedHead/issues/8) (événement bloquant) ; [#9](https://github.com/TheFatAndFurious/MedHead/issues/9) (événements orphelins) ; purge de l'outbox et premier consommateur réel (sans issue). *Fait depuis le commit de référence : publication par lots ([#40](https://github.com/TheFatAndFurious/MedHead/issues/40)) et réveil du publieur sans `NOTIFY` ([#41](https://github.com/TheFatAndFurious/MedHead/issues/41))* |
+| **3. Performance et exploitation** | Tenir 800 req/s par instance dans l'environnement cible, et le prouver | Dimensionner PostgreSQL d'après la campagne à 4 CPU ; expliquer le blocage de sept secondes du scénario mixte ; répéter les campagnes avec un générateur sur une autre machine ; [#13](https://github.com/TheFatAndFurious/MedHead/issues/13) (liste des hôpitaux sans limite) ; mesurer la route `by-road` sous charge et pré-filtrer ses candidats avec l'index GiST (sans issue) ; plusieurs instances derrière un répartiteur, SLI et alertes, plan de reprise d'activité (sans issue) |
+| **4. Conformité et intégration à la plateforme** | Passer de la PoC à un service de production | AIPD, registre des traitements, chiffrement au repos, durées de conservation appliquées ([3.1](#31-rgpd)) ; spécification OpenAPI ; mesure de la couverture de code ; intégration au fournisseur d'identité OIDC de l'État et à la passerelle d'API ; saisie libre de la localisation, route `by-road` dans le front avec repli explicite sur `503`, temps de trajet tenant compte du trafic (tous sans issue) ; [#10](https://github.com/TheFatAndFurious/MedHead/issues/10) (message du front sur `404`) |
 
 L'issue [#11](https://github.com/TheFatAndFurious/MedHead/issues/11) (casse des chemins)
 est déjà corrigée.
@@ -917,6 +945,7 @@ déclenche une release. Aucune release n'est encore taguée à la date du rappor
 | --- | --- |
 | Dépôt | [TheFatAndFurious/MedHead](https://github.com/TheFatAndFurious/MedHead) |
 | README : démarrage, tests, CI, workflow Git | [README.md](https://github.com/TheFatAndFurious/MedHead/blob/master/README.md) |
+| Réservation selon le trajet routier (OSRM) | [README, Réservation selon le trajet routier](https://github.com/TheFatAndFurious/MedHead/blob/master/README.md#réservation-selon-le-trajet-routier) |
 | Guide du front | [frontend/README.md](https://github.com/TheFatAndFurious/MedHead/blob/master/frontend/README.md) |
 | Authentification et autorisations | [docs/authentification.md](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/authentification.md) |
 | Scénarios d'acceptation | [intervention-urgence.feature](https://github.com/TheFatAndFurious/MedHead/blob/master/src/test/resources/features/intervention-urgence.feature) |
@@ -944,7 +973,7 @@ tests.
 | Rapport du 22 novembre 2026 | [docs/performance/resultats-2026-11-22.md](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-22.md) |
 | Rapport du 25 novembre 2026 (outbox, synchronisation disque) | [docs/performance/resultats-2026-11-25.md](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-25.md) |
 | Rapport du 25 novembre 2026 (lots et réveil en mémoire) | [docs/performance/resultats-2026-11-25-lots.md](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/resultats-2026-11-25-lots.md) |
-| `summary.json` et `verdict.json` de chaque exécution | [docs/performance/resultats-2026-11-22/](https://github.com/TheFatAndFurious/MedHead/tree/master/docs/performance/resultats-2026-11-22) |
+| `summary.json` et `verdict.json` de chaque exécution | [22 novembre](https://github.com/TheFatAndFurious/MedHead/tree/master/docs/performance/resultats-2026-11-22), [25 novembre](https://github.com/TheFatAndFurious/MedHead/tree/master/docs/performance/resultats-2026-11-25), [25 novembre, lots](https://github.com/TheFatAndFurious/MedHead/tree/master/docs/performance/resultats-2026-11-25-lots) |
 | Stratégie de tests de charge | [docs/performance/strategie-tests-charge.md](https://github.com/TheFatAndFurious/MedHead/blob/master/docs/performance/strategie-tests-charge.md) |
 | Guide d'exécution et scénarios k6 | [tests/performance/](https://github.com/TheFatAndFurious/MedHead/tree/master/tests/performance) |
 
@@ -958,6 +987,7 @@ tests.
 | ADR 0004 : Keycloak OIDC et sessions côté serveur | [adr/0004-authentification-keycloak-sessions-serveur.md](../adr/0004-authentification-keycloak-sessions-serveur.md) |
 | ADR 0005 : PostGIS pour la recherche de proximité | [adr/0005-postgis-recherche-proximite.md](../adr/0005-postgis-recherche-proximite.md) |
 | ADR 0006 : réserver puis publier | [adr/0006-reserver-puis-publier.md](../adr/0006-reserver-puis-publier.md) |
+| ADR 0007 : trajet routier avec OSRM | [adr/0007-trajet-routier-osrm.md](../adr/0007-trajet-routier-osrm.md) |
 | Diagramme de contexte (C4 niveau 1) | [diagrammes/contexte.md](../diagrammes/contexte.md) |
 | Diagramme de conteneurs (C4 niveau 2) | [diagrammes/conteneurs.md](../diagrammes/conteneurs.md) |
 | Séquence de réservation | [diagrammes/sequence-reservation.md](../diagrammes/sequence-reservation.md) |
